@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinkedIn Auto-Poster</title>
+  <style>
+    :root {
+      --bg: #f3f2ef;
+      --card: #ffffff;
+      --text: #191919;
+      --muted: #666666;
+      --primary: #0a66c2;
+      --primary-hover: #004182;
+      --border: #e0dfdc;
+      --success: #057642;
+      --danger: #cc1016;
+      --warning: #b24020;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px 16px;
+    }
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    h1 { font-size: 1.35rem; color: var(--primary); }
+    h2 { font-size: 1.05rem; margin-bottom: 12px; }
+    .account-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #e9e5df;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      text-decoration: none;
+      transition: background 0.15s;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-outline {
+      background: transparent;
+      color: var(--primary);
+      border-color: var(--primary);
+    }
+    .btn-outline:hover { background: rgba(10, 102, 194, 0.08); }
+    .btn-danger {
+      background: transparent;
+      color: var(--danger);
+      border-color: var(--danger);
+      padding: 4px 10px;
+      font-size: 0.8rem;
+    }
+    .btn-danger:hover { background: rgba(204, 16, 22, 0.08); }
+    textarea {
+      width: 100%;
+      min-height: 120px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.95rem;
+      resize: vertical;
+      margin-bottom: 12px;
+    }
+    .form-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .form-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    input[type="datetime-local"], select {
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.88rem;
+    }
+    .alert {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert-success { background: #e6f4ea; color: var(--success); }
+    .alert-error { background: #fce8e6; color: var(--danger); }
+    .post-list { display: flex; flex-direction: column; gap: 12px; }
+    .post-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .post-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+    }
+    .badge-scheduled { background: #e8f3ff; color: var(--primary); }
+    .badge-published { background: #e6f4ea; color: var(--success); }
+    .badge-failed { background: #fce8e6; color: var(--danger); }
+    .post-text { white-space: pre-wrap; font-size: 0.93rem; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div id="alertBox" class="alert"></div>
+
+    <div class="card header">
+      <div>
+        <h1>LinkedIn Auto-Poster</h1>
+        <p class="muted">Schedule and publish posts to your LinkedIn profile</p>
+      </div>
+      <div id="accountSection">
+        <span class="muted">Checking account...</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Create Post</h2>
+      <textarea id="commentary" placeholder="What do you want to talk about?"></textarea>
+      <div class="form-row">
+        <div class="form-controls">
+          <select id="visibility">
+            <option value="PUBLIC">Public</option>
+            <option value="CONNECTIONS">Connections only</option>
+          </select>
+          <input type="datetime-local" id="scheduledAt" />
+        </div>
+        <div class="form-controls">
+          <button class="btn btn-outline" onclick="submitPost(true)">Post Now</button>
+          <button class="btn btn-primary" onclick="submitPost(false)">Schedule Post</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Scheduled &amp; Recent Posts</h2>
+      <div id="postsList" class="post-list">
+        <p class="muted">Loading posts...</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function showAlert(msg, type = 'success') {
+      const box = document.getElementById('alertBox');
+      box.textContent = msg;
+      box.className = `alert show alert-${type}`;
+      setTimeout(() => box.classList.remove('show'), 5000);
+    }
+
+    // Set default datetime-local to 10 minutes from now
+    function setDefaultScheduleTime() {
+      const now = new Date(Date.now() + 10 * 60000);
+      now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+      document.getElementById('scheduledAt').value = now.toISOString().slice(0, 16);
+    }
+
+    async function loadAccount() {
+      const res = await fetch('/api/account');
+      const data = await res.json();
+      const el = document.getElementById('accountSection');
+
+      if (!data.connected) {
+        el.innerHTML = `<a href="/auth/linkedin" class="btn btn-primary">Connect LinkedIn</a>`;
+        return;
+      }
+
+      const expires = new Date(data.expires_at).toLocaleDateString();
+      el.innerHTML = `
+        <div class="account-info">
+          ${data.picture ? `<img src="${data.picture}" class="avatar" alt="Avatar" />` : ''}
+          <div>
+            <strong>${data.name || 'Connected'}</strong>
+            <div class="muted">${data.is_expired ? 'Token expired' : `Expires ${expires}`}</div>
+          </div>
+          <a href="/auth/linkedin" class="btn btn-outline">Reconnect</a>
+          <button class="btn btn-danger" onclick="disconnectAccount()">Disconnect</button>
+        </div>
+      `;
+    }
+
+    async function disconnectAccount() {
+      await fetch('/api/account/disconnect', { method: 'POST' });
+      loadAccount();
+      showAlert('Disconnected LinkedIn account.');
+    }
+
+    async function loadPosts() {
+      const res = await fetch('/api/posts');
+      const posts = await res.json();
+      const el = document.getElementById('postsList');
+
+      if (!posts.length) {
+        el.innerHTML = '<p class="muted">No posts yet. Create one above!</p>';
+        return;
+      }
+
+      el.innerHTML = posts.map(p => `
+        <div class="post-item">
+          <div class="post-meta">
+            <div>
+              <span class="badge badge-${p.status}">${p.status}</span>
+              <span style="margin-left:8px;">
+                ${p.status === 'published' && p.published_at
+                  ? 'Published: ' + new Date(p.published_at).toLocaleString()
+                  : 'Scheduled: ' + new Date(p.scheduled_at).toLocaleString()}
+              </span>
+            </div>
+            <button class="btn btn-danger" onclick="deletePost(${p.id})">Delete</button>
+          </div>
+          <div class="post-text">${escapeHtml(p.commentary)}</div>
+          ${p.error_message ? `<div class="muted" style="color:var(--danger)">Error: ${escapeHtml(p.error_message)}</div>` : ''}
+          ${p.linkedin_post_id ? `<div class="muted">LinkedIn ID: ${escapeHtml(p.linkedin_post_id)}</div>` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function submitPost(postNow) {
+      const commentary = document.getElementById('commentary').value.trim();
+      const visibility = document.getElementById('visibility').value;
+      const scheduledAtLocal = document.getElementById('scheduledAt').value;
+
+      if (!commentary) {
+        return showAlert('Please enter post text.', 'error');
+      }
+
+      const payload = {
+        commentary,
+        visibility,
+        postNow,
+        scheduledAt: postNow ? null : new Date(scheduledAtLocal).toISOString(),
+      };
+
+      const res = await fetch('/api/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        return showAlert(data.error || 'Failed to save post', 'error');
+      }
+
+      document.getElementById('commentary').value = '';
+      showAlert(postNow ? 'Post published to LinkedIn!' : 'Post scheduled!');
+      loadPosts();
+    }
+
+    async function deletePost(id) {
+      await fetch(`/api/posts/${id}`, { method: 'DELETE' });
+      loadPosts();
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('connected')) showAlert('LinkedIn account connected!');
+    if (params.get('error')) showAlert(params.get('error'), 'error');
+
+    setDefaultScheduleTime();
+    loadAccount();
+    loadPosts();
+  </script>
+</body>
+</html>

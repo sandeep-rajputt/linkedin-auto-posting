@@ -1,0 +1,243 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const cron = require('node-cron');
+const path = require('path');
+const { pool, initDb } = require('./db');
+const {
+  getAuthUrl,
+  exchangeCodeForToken,
+  getUserInfo,
+  publishPost,
+} = require('./linkedin');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(cors());
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+// OAuth: Start LinkedIn login
+app.get('/auth/linkedin', (req, res) => {
+  res.redirect(getAuthUrl());
+});
+
+// OAuth: Callback from LinkedIn
+app.get('/auth/linkedin/callback', async (req, res) => {
+  const { code, error, error_description } = req.query;
+  if (error) {
+    return res.redirect(`/?error=${encodeURIComponent(error_description || error)}`);
+  }
+  if (!code) {
+    return res.redirect('/?error=Missing+authorization+code');
+  }
+
+  try {
+    const tokenData = await exchangeCodeForToken(code);
+    const accessToken = tokenData.access_token;
+    const expiresIn = tokenData.expires_in || 5184000; // 60 days default
+    const expiresAt = new Date(Date.now() + expiresIn * 1000);
+
+    const userInfo = await getUserInfo(accessToken);
+    const authorUrn = `urn:li:person:${userInfo.sub}`;
+
+    await pool.query(
+      `INSERT INTO linkedin_accounts (author_urn, name, email, picture, access_token, expires_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       ON CONFLICT (author_urn)
+       DO UPDATE SET
+         name = EXCLUDED.name,
+         email = EXCLUDED.email,
+         picture = EXCLUDED.picture,
+         access_token = EXCLUDED.access_token,
+         expires_at = EXCLUDED.expires_at,
+         updated_at = NOW()`,
+      [
+        authorUrn,
+        userInfo.name || 'LinkedIn User',
+        userInfo.email || null,
+        userInfo.picture || null,
+        accessToken,
+        expiresAt,
+      ]
+    );
+
+    res.redirect('/?connected=true');
+  } catch (err) {
+    console.error('OAuth callback error:', err.response?.data || err.message);
+    res.redirect(`/?error=${encodeURIComponent('Failed to connect LinkedIn account')}`);
+  }
+});
+
+// Get connected LinkedIn account
+app.get('/api/account', async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT author_urn, name, email, picture, expires_at, updated_at
+       FROM linkedin_accounts
+       ORDER BY updated_at DESC
+       LIMIT 1`
+    );
+    if (rows.length === 0) {
+      return res.json({ connected: false });
+    }
+    const account = rows[0];
+    res.json({
+      connected: true,
+      ...account,
+      is_expired: new Date(account.expires_at) <= new Date(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Disconnect account
+app.post('/api/account/disconnect', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM linkedin_accounts');
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List posts
+app.get('/api/posts', async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT * FROM scheduled_posts ORDER BY scheduled_at DESC`
+    );
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Create or immediately publish a post
+app.post('/api/posts', async (req, res) => {
+  const { commentary, scheduledAt, visibility = 'PUBLIC', postNow = false } = req.body;
+
+  if (!commentary || !commentary.trim()) {
+    return res.status(400).json({ error: 'Post commentary is required.' });
+  }
+
+  try {
+    const { rows: accounts } = await pool.query(
+      `SELECT author_urn, access_token, expires_at
+       FROM linkedin_accounts
+       ORDER BY updated_at DESC
+       LIMIT 1`
+    );
+
+    if (accounts.length === 0) {
+      return res.status(400).json({ error: 'Please connect your LinkedIn account first.' });
+    }
+
+    const account = accounts[0];
+    if (new Date(account.expires_at) <= new Date()) {
+      return res.status(400).json({ error: 'LinkedIn access token has expired. Please reconnect.' });
+    }
+
+    if (postNow) {
+      const linkedinPostId = await publishPost({
+        accessToken: account.access_token,
+        authorUrn: account.author_urn,
+        commentary: commentary.trim(),
+        visibility,
+      });
+
+      const { rows } = await pool.query(
+        `INSERT INTO scheduled_posts (author_urn, commentary, visibility, scheduled_at, status, linkedin_post_id, published_at)
+         VALUES ($1, $2, $3, NOW(), 'published', $4, NOW())
+         RETURNING *`,
+        [account.author_urn, commentary.trim(), visibility, linkedinPostId]
+      );
+      return res.status(201).json(rows[0]);
+    }
+
+    if (!scheduledAt) {
+      return res.status(400).json({ error: 'scheduledAt is required when not posting immediately.' });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO scheduled_posts (author_urn, commentary, visibility, scheduled_at, status)
+       VALUES ($1, $2, $3, $4, 'scheduled')
+       RETURNING *`,
+      [account.author_urn, commentary.trim(), visibility, new Date(scheduledAt)]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error('Create post error:', err.response?.data || err.message);
+    res.status(500).json({
+      error: err.response?.data?.message || err.message || 'Failed to create post',
+    });
+  }
+});
+
+// Delete a post
+app.delete('/api/posts/:id', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM scheduled_posts WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Background scheduler: runs every minute
+async function processScheduledPosts() {
+  try {
+    const { rows: duePosts } = await pool.query(
+      `SELECT sp.*, la.access_token
+       FROM scheduled_posts sp
+       JOIN linkedin_accounts la ON sp.author_urn = la.author_urn
+       WHERE sp.status = 'scheduled' AND sp.scheduled_at <= NOW()
+       ORDER BY sp.scheduled_at ASC`
+    );
+
+    for (const post of duePosts) {
+      try {
+        const linkedinPostId = await publishPost({
+          accessToken: post.access_token,
+          authorUrn: post.author_urn,
+          commentary: post.commentary,
+          visibility: post.visibility,
+        });
+
+        await pool.query(
+          `UPDATE scheduled_posts
+           SET status = 'published', linkedin_post_id = $1, published_at = NOW(), error_message = NULL
+           WHERE id = $2`,
+          [linkedinPostId, post.id]
+        );
+        console.log(`Published scheduled post #${post.id} (${linkedinPostId})`);
+      } catch (err) {
+        const errMsg = err.response?.data?.message || err.message;
+        await pool.query(
+          `UPDATE scheduled_posts
+           SET status = 'failed', error_message = $1
+           WHERE id = $2`,
+          [errMsg, post.id]
+        );
+        console.error(`Failed to publish post #${post.id}:`, errMsg);
+      }
+    }
+  } catch (err) {
+    console.error('Scheduler error:', err.message);
+  }
+}
+
+initDb()
+  .then(() => {
+    console.log('Database initialized');
+    cron.schedule('* * * * *', processScheduledPosts);
+    app.listen(PORT, () => {
+      console.log(`LinkedIn Auto-Poster running at http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Failed to initialize database:', err);
+    process.exit(1);
+  });

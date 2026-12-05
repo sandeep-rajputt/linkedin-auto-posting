@@ -1,0 +1,38 @@
+const { Pool } = require('pg');
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+});
+
+async function initDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS linkedin_accounts (
+      id SERIAL PRIMARY KEY,
+      author_urn TEXT UNIQUE NOT NULL,
+      name TEXT,
+      email TEXT,
+      picture TEXT,
+      access_token TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS scheduled_posts (
+      id SERIAL PRIMARY KEY,
+      author_urn TEXT NOT NULL,
+      commentary TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'PUBLIC',
+      scheduled_at TIMESTAMPTZ NOT NULL,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      linkedin_post_id TEXT,
+      error_message TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      published_at TIMESTAMPTZ
+    );
+  `);
+}
+
+module.exports = { pool, initDb };
