@@ -211,10 +211,17 @@
         </div>
       </div>
 
-    <div class="card">
-      <h2>Create Post</h2>
-      <textarea id="commentary" placeholder="What do you want to talk about?"></textarea>
-      <div class="form-row">
+      <div class="card">
+        <h2>Create Post</h2>
+        <textarea id="commentary" placeholder="What do you want to talk about?"></textarea>
+        <div style="margin-bottom:12px;">
+          <input type="file" id="imageFile" accept="image/*" onchange="previewImage(event)" />
+          <div id="imagePreviewContainer" style="margin-top:8px; display:none;">
+            <img id="imagePreview" style="max-height:160px; border-radius:8px; border:1px solid var(--border);" />
+            <button type="button" class="btn btn-danger" style="margin-left:8px; vertical-align:top;" onclick="clearImage()">Remove</button>
+          </div>
+        </div>
+        <div class="form-row">
         <div class="form-controls">
           <select id="visibility">
             <option value="PUBLIC">Public</option>
@@ -307,25 +314,58 @@
             <button class="btn btn-danger" onclick="deletePost(${p.id})">Delete</button>
           </div>
           <div class="post-text">${escapeHtml(p.commentary)}</div>
+          ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" style="max-height:180px; max-width:100%; border-radius:8px; object-fit:cover;" alt="Post image" />` : ''}
           ${p.error_message ? `<div class="muted" style="color:var(--danger)">Error: ${escapeHtml(p.error_message)}</div>` : ''}
           ${p.linkedin_post_id ? `<div class="muted">LinkedIn ID: ${escapeHtml(p.linkedin_post_id)}</div>` : ''}
         </div>
       `).join('');
     }
 
+    function previewImage(event) {
+      const file = event.target.files[0];
+      const container = document.getElementById('imagePreviewContainer');
+      const img = document.getElementById('imagePreview');
+      if (!file) {
+        container.style.display = 'none';
+        return;
+      }
+      img.src = URL.createObjectURL(file);
+      container.style.display = 'block';
+    }
+
+    function clearImage() {
+      document.getElementById('imageFile').value = '';
+      document.getElementById('imagePreviewContainer').style.display = 'none';
+      document.getElementById('imagePreview').src = '';
+    }
+
     async function submitPost(postNow) {
       const commentary = document.getElementById('commentary').value.trim();
       const visibility = document.getElementById('visibility').value;
       const scheduledAtLocal = document.getElementById('scheduledAt').value;
+      const imageInput = document.getElementById('imageFile');
 
       if (!commentary) {
         return showAlert('Please enter post text.', 'error');
+      }
+
+      let imageUrl = null;
+      if (imageInput.files && imageInput.files[0]) {
+        const formData = new FormData();
+        formData.append('image', imageInput.files[0]);
+        const upRes = await fetch('/api/upload', { method: 'POST', body: formData });
+        const upData = await upRes.json();
+        if (!upRes.ok) {
+          return showAlert(upData.error || 'Image upload failed', 'error');
+        }
+        imageUrl = upData.imageUrl;
       }
 
       const payload = {
         commentary,
         visibility,
         postNow,
+        imageUrl,
         scheduledAt: postNow ? null : new Date(scheduledAtLocal).toISOString(),
       };
 
@@ -341,6 +381,7 @@
       }
 
       document.getElementById('commentary').value = '';
+      clearImage();
       showAlert(postNow ? 'Post published to LinkedIn!' : 'Post scheduled!');
       loadPosts();
     }

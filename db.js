@@ -45,6 +45,11 @@ async function initDb() {
       published_at TIMESTAMPTZ
     );
   `);
+
+  await pool.query(`
+    ALTER TABLE scheduled_posts
+    ADD COLUMN IF NOT EXISTS image_url TEXT;
+  `);
 }
 
 module.exports = { pool, initDb };
