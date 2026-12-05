@@ -1,4 +1,7 @@
+const dns = require('dns');
 const { Pool } = require('pg');
+
+dns.setDefaultResultOrder('ipv4first');
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
