@@ -10,6 +10,14 @@ const {
   getUserInfo,
   publishPost,
 } = require('./linkedin');
+const {
+  hashPassword,
+  verifyPassword,
+  setSessionCookie,
+  clearSessionCookie,
+  getSessionUser,
+  requireAuth,
+} = require('./auth');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -18,13 +26,84 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+// App Auth: Check if one-time setup is needed or user is logged in
+app.get('/api/auth/status', async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT COUNT(*)::int AS count FROM app_users');
+    const setupRequired = rows[0].count === 0;
+    const sessionUser = getSessionUser(req);
+    res.json({
+      setupRequired,
+      authenticated: !setupRequired && Boolean(sessionUser),
+      username: sessionUser?.username || null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// App Auth: One-time account creation (permanently disabled once 1 user exists)
+app.post('/api/auth/setup', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !username.trim() || !password || password.length < 6) {
+    return res.status(400).json({ error: 'Username and password (min 6 chars) are required.' });
+  }
+
+  try {
+    const { rows: existing } = await pool.query('SELECT COUNT(*)::int AS count FROM app_users');
+    if (existing[0].count > 0) {
+      return res.status(403).json({ error: 'Setup already completed. No new accounts allowed.' });
+    }
+
+    const passwordHash = hashPassword(password);
+    const { rows } = await pool.query(
+      'INSERT INTO app_users (username, password_hash) VALUES ($1, $2) RETURNING id, username',
+      [username.trim(), passwordHash]
+    );
+
+    setSessionCookie(res, rows[0]);
+    res.status(201).json({ ok: true, username: rows[0].username });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// App Auth: Login
+app.post('/api/auth/login', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ error: 'Username and password are required.' });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      'SELECT id, username, password_hash FROM app_users WHERE username = $1',
+      [username.trim()]
+    );
+    if (rows.length === 0 || !verifyPassword(password, rows[0].password_hash)) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+
+    setSessionCookie(res, rows[0]);
+    res.json({ ok: true, username: rows[0].username });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// App Auth: Logout
+app.post('/api/auth/logout', (req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
 // OAuth: Start LinkedIn login
-app.get('/auth/linkedin', (req, res) => {
+app.get('/auth/linkedin', requireAuth, (req, res) => {
   res.redirect(getAuthUrl());
 });
 
 // OAuth: Callback from LinkedIn
-app.get('/auth/linkedin/callback', async (req, res) => {
+app.get('/auth/linkedin/callback', requireAuth, async (req, res) => {
   const { code, error, error_description } = req.query;
   if (error) {
     return res.redirect(`/?error=${encodeURIComponent(error_description || error)}`);
@@ -71,7 +150,7 @@ app.get('/auth/linkedin/callback', async (req, res) => {
 });
 
 // Get connected LinkedIn account
-app.get('/api/account', async (req, res) => {
+app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT author_urn, name, email, picture, expires_at, updated_at
@@ -94,7 +173,7 @@ app.get('/api/account', async (req, res) => {
 });
 
 // Disconnect account
-app.post('/api/account/disconnect', async (req, res) => {
+app.post('/api/account/disconnect', requireAuth, async (req, res) => {
   try {
     await pool.query('DELETE FROM linkedin_accounts');
     res.json({ ok: true });
@@ -104,7 +183,7 @@ app.post('/api/account/disconnect', async (req, res) => {
 });
 
 // List posts
-app.get('/api/posts', async (req, res) => {
+app.get('/api/posts', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT * FROM scheduled_posts ORDER BY scheduled_at DESC`
@@ -116,7 +195,7 @@ app.get('/api/posts', async (req, res) => {
 });
 
 // Create or immediately publish a post
-app.post('/api/posts', async (req, res) => {
+app.post('/api/posts', requireAuth, async (req, res) => {
   const { commentary, scheduledAt, visibility = 'PUBLIC', postNow = false } = req.body;
 
   if (!commentary || !commentary.trim()) {
@@ -177,7 +256,7 @@ app.post('/api/posts', async (req, res) => {
 });
 
 // Delete a post
-app.delete('/api/posts/:id', async (req, res) => {
+app.delete('/api/posts/:id', requireAuth, async (req, res) => {
   try {
     await pool.query('DELETE FROM scheduled_posts WHERE id = $1', [req.params.id]);
     res.json({ ok: true });

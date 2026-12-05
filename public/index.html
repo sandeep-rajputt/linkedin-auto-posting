@@ -156,21 +156,60 @@
     .badge-failed { background: #fce8e6; color: var(--danger); }
     .post-text { white-space: pre-wrap; font-size: 0.93rem; }
     .muted { color: var(--muted); font-size: 0.85rem; }
+    .auth-card {
+      max-width: 420px;
+      margin: 40px auto;
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .auth-card input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.95rem;
+    }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
   <div class="container">
     <div id="alertBox" class="alert"></div>
 
-    <div class="card header">
-      <div>
-        <h1>LinkedIn Auto-Poster</h1>
-        <p class="muted">Schedule and publish posts to your LinkedIn profile</p>
-      </div>
-      <div id="accountSection">
-        <span class="muted">Checking account...</span>
-      </div>
+    <!-- One-Time Setup Screen -->
+    <div id="setupCard" class="card auth-card">
+      <h1>Create Admin Account</h1>
+      <p class="muted">One-time setup. Once created, no other accounts can be registered.</p>
+      <input type="text" id="setupUsername" placeholder="Username" autocomplete="username" />
+      <input type="password" id="setupPassword" placeholder="Password (min 6 characters)" autocomplete="new-password" />
+      <button class="btn btn-primary" onclick="handleSetup()">Create Account</button>
     </div>
+
+    <!-- Login Screen -->
+    <div id="loginCard" class="card auth-card">
+      <h1>Sign In</h1>
+      <p class="muted">Sign in to manage your LinkedIn Auto-Poster</p>
+      <input type="text" id="loginUsername" placeholder="Username" autocomplete="username" />
+      <input type="password" id="loginPassword" placeholder="Password" autocomplete="current-password" />
+      <button class="btn btn-primary" onclick="handleLogin()">Sign In</button>
+    </div>
+
+    <!-- Main Dashboard -->
+    <div id="dashboard" class="hidden" style="display:flex; flex-direction:column; gap:20px;">
+      <div class="card header">
+        <div>
+          <h1>LinkedIn Auto-Poster</h1>
+          <p class="muted">Schedule and publish posts to your LinkedIn profile</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div id="accountSection">
+            <span class="muted">Checking account...</span>
+          </div>
+          <button class="btn btn-danger" onclick="handleLogout()">Logout</button>
+        </div>
+      </div>
 
     <div class="card">
       <h2>Create Post</h2>
@@ -195,6 +234,7 @@
       <div id="postsList" class="post-list">
         <p class="muted">Loading posts...</p>
       </div>
+    </div>
     </div>
   </div>
 
@@ -320,9 +360,59 @@
     if (params.get('connected')) showAlert('LinkedIn account connected!');
     if (params.get('error')) showAlert(params.get('error'), 'error');
 
-    setDefaultScheduleTime();
-    loadAccount();
-    loadPosts();
+    async function initApp() {
+      const res = await fetch('/api/auth/status');
+      const status = await res.json();
+
+      document.getElementById('setupCard').style.display = 'none';
+      document.getElementById('loginCard').style.display = 'none';
+      document.getElementById('dashboard').classList.add('hidden');
+
+      if (status.setupRequired) {
+        document.getElementById('setupCard').style.display = 'flex';
+      } else if (!status.authenticated) {
+        document.getElementById('loginCard').style.display = 'flex';
+      } else {
+        document.getElementById('dashboard').classList.remove('hidden');
+        setDefaultScheduleTime();
+        loadAccount();
+        loadPosts();
+      }
+    }
+
+    async function handleSetup() {
+      const username = document.getElementById('setupUsername').value.trim();
+      const password = document.getElementById('setupPassword').value;
+      const res = await fetch('/api/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) return showAlert(data.error || 'Setup failed', 'error');
+      showAlert('Admin account created!');
+      initApp();
+    }
+
+    async function handleLogin() {
+      const username = document.getElementById('loginUsername').value.trim();
+      const password = document.getElementById('loginPassword').value;
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) return showAlert(data.error || 'Login failed', 'error');
+      initApp();
+    }
+
+    async function handleLogout() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      initApp();
+    }
+
+    initApp();
   </script>
 </body>
 </html>
