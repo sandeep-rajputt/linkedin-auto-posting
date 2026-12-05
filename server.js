@@ -348,7 +348,7 @@ async function processScheduledPosts() {
 initDb()
   .then(() => {
     console.log('Database initialized');
-    cron.schedule('* * * * *', processScheduledPosts);
+    cron.schedule('* * * * *', processScheduledPosts, { timezone: 'Asia/Kolkata' });
     app.listen(PORT, () => {
       console.log(`LinkedIn Auto-Poster running at http://localhost:${PORT}`);
     });

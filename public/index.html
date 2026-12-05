@@ -253,11 +253,19 @@
       setTimeout(() => box.classList.remove('show'), 5000);
     }
 
-    // Set default datetime-local to 10 minutes from now
+    // Set default datetime-local to 10 minutes from now in IST (UTC+05:30)
     function setDefaultScheduleTime() {
-      const now = new Date(Date.now() + 10 * 60000);
-      now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-      document.getElementById('scheduledAt').value = now.toISOString().slice(0, 16);
+      const istOffsetMs = 5.5 * 60 * 60 * 1000;
+      const istNow = new Date(Date.now() + 10 * 60000 + istOffsetMs);
+      document.getElementById('scheduledAt').value = istNow.toISOString().slice(0, 16);
+    }
+
+    function formatIST(dateStr) {
+      return new Date(dateStr).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }) + ' IST';
     }
 
     async function loadAccount() {
@@ -307,8 +315,8 @@
               <span class="badge badge-${p.status}">${p.status}</span>
               <span style="margin-left:8px;">
                 ${p.status === 'published' && p.published_at
-                  ? 'Published: ' + new Date(p.published_at).toLocaleString()
-                  : 'Scheduled: ' + new Date(p.scheduled_at).toLocaleString()}
+                  ? 'Published: ' + formatIST(p.published_at)
+                  : 'Scheduled: ' + formatIST(p.scheduled_at)}
               </span>
             </div>
             <button class="btn btn-danger" onclick="deletePost(${p.id})">Delete</button>
@@ -366,7 +374,7 @@
         visibility,
         postNow,
         imageUrl,
-        scheduledAt: postNow ? null : new Date(scheduledAtLocal).toISOString(),
+        scheduledAt: postNow ? null : new Date(`${scheduledAtLocal}:00+05:30`).toISOString(),
       };
 
       const res = await fetch('/api/posts', {
